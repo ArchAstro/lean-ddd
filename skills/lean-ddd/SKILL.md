@@ -1,6 +1,6 @@
 ---
 name: lean-ddd
-description: Write a lean-ddd domain model (aggregates, commands, events, rules, theorems) that also works as a generated app and as runnable scenarios. Use when writing or reviewing a model built on `import DDD`, when the ddd `lint` tool reports findings, when a model's generated app shows raw JSON, bare names or "no default context", or when a scenario cannot be written without pasting another aggregate's state.
+description: Write a lean-ddd domain model (aggregates, commands, events, rules, theorems) that also works as a generated app and as runnable scenarios. Use when writing or reviewing a model built on `import DDD`, when the ddd `lint` tool reports findings, when a model's generated app shows raw JSON, bare names or "no default context", or when writing a scenario whose rules read another aggregate's state.
 ---
 
 # Writing lean-ddd models that work as an app and as scenarios
@@ -95,8 +95,8 @@ nothing to start from at all (not a structure, no default) is an error.
 
 A rule on reports that needs the org's people reads `ctx.org.people`, with
 `org : Org` in `Ctx`. It does not take a `List PersonId` copied out of the org
-by hand. Typing the field as the other aggregate's state is what lets the app connect
-the two.
+by hand. Typing the field as the other aggregate's state is what lets the app and
+scenarios over records connect the two.
 
 ```lean
 structure Ctx where
@@ -157,26 +157,49 @@ formats them as currency. Any other two-field `{amount, currency}` shows as
 
 ## Scenarios
 
-A scenario today runs one aggregate from an empty log:
+A scenario runs commands through `DDD.guardedSubmit` from empty logs. It acts on
+one record of one aggregate, or on several named records.
+
+**Several records** (use this whenever a rule reads another aggregate):
+
+```json
+{ "mode": "live",
+  "records": [
+    { "name": "acme", "aggregate": "orgs" },
+    { "name": "r1",   "aggregate": "reports" },
+    { "name": "r2",   "aggregate": "reports", "links": { "org": "acme" } } ],
+  "steps": [
+    { "record": "acme", "cmd": ".found ⟨\"ana\"⟩ \"Ana\"" },
+    { "record": "acme", "cmd": ".hire ⟨\"ana\"⟩ ⟨\"ben\"⟩ \"Ben\"" },
+    { "record": "r1",   "cmd": ".start ⟨\"r-1\"⟩ ⟨\"ben\"⟩ ⟨\"USD\"⟩" },
+    { "record": "r2",   "cmd": ".start ⟨\"r-2\"⟩ ⟨\"zed\"⟩ ⟨\"USD\"⟩", "override": "administrator" } ] }
+```
+
+- A record's rules default to every rule over its aggregate, as the app
+  applies them. Give `rules` (a Lean term) to narrow them.
+- Its context is built as the app builds it (convention 3): the record's
+  `ctx` term if given, else the model's default; then each field typed as
+  another record's state is that record's state at the time of the step. With
+  several records of that type, the one a step changed last; `links` names
+  one instead.
+- The app's Logs › "Save as scenario" writes what someone did in the app in
+  this form, so a walkthrough replays in Lean.
+
+**One record**, the original form:
 
 ```json
 { "aggregate": "reports", "rules": "[worksHere]", "ctx": "defaultCtx",
-  "mode": "live",
-  "steps": [ { "cmd": ".start ⟨\"r-1\"⟩ ⟨\"ben\"⟩ ⟨\"USD\"⟩" },
-             { "cmd": ".start ⟨\"r-2\"⟩ ⟨\"zed\"⟩ ⟨\"USD\"⟩", "override": "administrator" } ] }
+  "mode": "live", "steps": [ { "cmd": ".start ⟨\"r-1\"⟩ ⟨\"ben\"⟩ ⟨\"USD\"⟩" } ] }
 ```
 
-- `ctx` is a Lean term. Convention 3 is what makes it short: name
-  `defaultCtx`, or write `{}` when every field has a default. When the
-  context holds another aggregate's state, build it from that aggregate:
-  `{ org := orgs.fold orgs.init [.founded ⟨"ana"⟩, .hired ⟨"ana"⟩ ⟨"ben"⟩] }`.
+Here `rules` defaults to `[]` and `ctx` is a Lean term you write; nothing is
+linked.
+
+- Steps are Lean terms of the command type. Named arguments work:
+  `.start (id := ⟨"r-1"⟩) (by_ := ⟨"ben"⟩) (currency := ⟨"USD"⟩)`.
 - `override` names the class a step claims (`administrator`, `counsel`); a
   `deny` rule refuses it anyway.
-- Steps are Lean terms with positional arguments, and use the same
-  constructors as the app's actions, so a refusal in a scenario names the
-  same `Why` as in the app.
-- Scenarios do not fill the context from other aggregates' records; write
-  it in `ctx` as above.
+- A refusal names the same `Why` constructor in a scenario as in the app.
 
 ## Checking a model
 
@@ -186,7 +209,7 @@ A scenario today runs one aggregate from an empty log:
    `message` and `fix`. Fix errors, then warnings. Info findings are
    suggestions.
 3. `run` a scenario per rule: one step that passes it, one that the rule
-   refuses.
+   refuses. Use records when the rule reads another aggregate.
 4. Open the app and walk one record from create to its final status.
 
 | Rule | Severity | What breaks |
