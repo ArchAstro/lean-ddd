@@ -25,7 +25,8 @@ work. The ddd `lint` tool checks each convention; its rule ids are in brackets.
 | `abbrev orders := Aggregate.of Order` and its doc comment | A tab "Orders", subtitle from the doc |
 | `State` structure fields and their doc comments | Detail page fields, list columns, help text |
 | A field whose type is an argument-free inductive (`status : Status`) | Status badge and filter tabs on the list |
-| `Cmd` constructors, named arguments, doc comments | Actions menu, form fields with labels and help |
+| `Cmd` constructors, named arguments, doc comments | The command list, form fields with labels and help |
+| `Cmd.isStart : Cmd → Bool` | Create offers only the commands that can start a record |
 | Field defaults (`currency : Currency := ⟨"USD"⟩`) | The form's starting values |
 | `Evt` constructors and docs | Timeline entries |
 | `Why` constructors and docs | Refusal message: "Currency mismatch: expected EUR, got USD" |
@@ -33,9 +34,9 @@ work. The ddd `lint` tool checks each convention; its rule ids are in brackets.
 | The rules' `Ctx` type and its fields | Settings › rules context form |
 | A one-field structure (`PersonId { raw : String }`) | One text input with suggestions of values already used |
 
-A command the model refuses on a new record (for example "Not started") is
-listed last in the create picker, with the reason. Nothing needs configuring:
-the model decides.
+Without `Cmd.isStart` the app guesses which commands start a record: it tries
+each one on a blank record with blank details, and lists those the model
+refuses last, with the reason.
 
 ## Conventions
 
@@ -117,13 +118,40 @@ def worksHere : Rule Ctx Report Cmd :=
 allow an override; `warn` only records a finding. An `informational` rule
 gates nothing.)
 
-### 5. Keep a status in the state  [no-status, info]
+### 5. Say which commands can start a record  [no-start]
+
+Some commands can bring a record into being (`found`, `start`, an order's
+first `addLine`); the rest need one that exists (`hire`, `submit`). Say which
+in the command's namespace, next to `Cmd`:
+
+```lean
+/-- Starting a report; every other command needs one that exists. -/
+def Cmd.isStart : Cmd → Bool
+  | .start .. => true
+  | _ => false
+```
+
+- Create offers only the commands it marks true, and names the others.
+- A record offers every command: a start command can also continue a record
+  (adding a second line). One the record refuses with blank details (founding
+  an org that exists) is set apart, with the model's reason.
+- Decide by constructor alone, as `Cmd → Bool`. `| .add n => n == 0` cannot
+  be read per constructor; the app guesses instead and lint says why.
+- When any command can start a record (a ledger whose `init` is a valid
+  empty state), return `true` for all.
+- Make `decide` agree. Refuse non-start commands on `init` and start commands
+  on an existing record, for example `if r.id.isNone ∧ c.isStart = false then
+  .error .notStarted`. A theorem can state it,
+  `∀ c, c.isStart = false → (reports.decide reports.init c).isOk = false`,
+  proved by cases on `c`.
+
+### 6. Keep a status in the state  [no-status, info]
 
 If records move through stages, add `status : Status` with an argument-free
 `inductive Status | draft | submitted | approved | paid`, set by `evolve`.
 The list page gets tabs and badges from it.
 
-### 6. Use structures, not tuples or opaque types  [tuple, opaque-type]
+### 7. Use structures, not tuples or opaque types  [tuple, opaque-type]
 
 - `List (String × ReportId)` shows as raw JSON with no column names. Write a
   structure and use `List Claim`:
@@ -141,14 +169,14 @@ The list page gets tabs and badges from it.
 - Plain structures, inductives, `List`, `Array`, `Option`, `String`, `Nat`,
   `Int`, `Bool` and `Float` all get real form controls.
 
-### 7. Make the aggregate's types serializable  [aggregate-left-out, error]
+### 8. Make the aggregate's types serializable  [aggregate-left-out, error]
 
 The app leaves an aggregate out when its `State`, `Cmd`, `Evt`, `Why` or `Ctx`
 cannot derive `ToJson` and `FromJson`. That is usually because of a type
 parameter, a function field or a dependent type. Keep those types plain and
 add `deriving ToJson, FromJson`.
 
-### 8. Money
+### 9. Money
 
 Write money as `{cents : Nat, currency : Currency}` (also accepted: `minor`,
 `amountCents`, `minorUnits`) when amounts are in minor units, and the app
